@@ -1,0 +1,1 @@
+<!doctype html><html lang="uk"><meta charset="utf-8"><title>Запис на курс</title><h1>{{ course.title }}</h1><p>Записано: {{ enrolled|yesno:"так,ні" }}</p><form method="post">{% csrf_token %}<button>Записатися</button></form></html>

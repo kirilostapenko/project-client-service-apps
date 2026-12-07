@@ -23,7 +23,13 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
 class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ('id', 'username', 'email')
+        fields = ('id', 'username', 'email', 'role', 'authority')
+
+    authority = serializers.SerializerMethodField()
+
+    def get_authority(self, obj):
+        from .permissions import authorities
+        return sorted(authorities(obj))
 
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
@@ -55,8 +61,19 @@ class CourseSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Course
-        fields = ['id', 'title', 'description', 'created_at', 'lessons']
+        fields = ['id', 'title', 'description', 'created_at', 'location', 'latitude', 'longitude', 'lessons']
+
+        read_only_fields = ["latitude", "longitude"]
+
+class CourseCreatedSerializer(CourseSerializer):
+    job_id = serializers.UUIDField(read_only=True)
+
+    class Meta(CourseSerializer.Meta):
+        fields = CourseSerializer.Meta.fields + ["job_id"]
+
+class JobStatusSerializer(serializers.Serializer):
+    job_id = serializers.UUIDField()
+    status = serializers.CharField()
 
 class CourseCoverSerializer(serializers.Serializer):
-    cover_image = serializers.ImageField()
     cover_image = serializers.FileField()

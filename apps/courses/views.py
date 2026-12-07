@@ -1,3 +1,5 @@
+from django.shortcuts import get_object_or_404
+from .permissions import CourseAccess, check_course
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -10,20 +12,19 @@ from django.http import FileResponse, Http404
 from .services import CourseService
 from drf_spectacular.utils import extend_schema
 from .serializers import CourseCoverSerializer, CourseSerializer, LessonSerializer
-from .jobs import get_job_status
+from .jobs import get_job_status, get_job_owner
+from .serializers import CourseCreatedSerializer, JobStatusSerializer
 from django.db.models import Count
 from rest_framework import generics
 from .serializers import CourseSerializer
-from .jobs import create_background_job
 from .models import Lesson, Course, Quiz
 from rest_framework.permissions import IsAuthenticated, AllowAny, IsAuthenticatedOrReadOnly
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
 from .serializers import UserRegistrationSerializer, UserProfileSerializer, LogoutSerializer
 
-@extend_schema(request=CourseSerializer, responses=CourseSerializer)
 class CourseListCreateView(APIView):
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [CourseAccess]
     queryset = Course.objects.all()
     serializer_class = CourseSerializer
 
@@ -31,11 +32,13 @@ class CourseListCreateView(APIView):
         super().__init__(**kwargs)
         self.service = CourseService()
 
+    @extend_schema(responses=CourseSerializer(many=True))
     def get(self, request):
-        courses = Course.objects.annotate(students_count=Count('enrollments')).order_by('created_at', 'id')
+        courses = self.service.get_all_courses()
         serializer = CourseSerializer(courses, many=True)
         return Response(serializer.data)
 
+    @extend_schema(request=CourseSerializer, responses={201: CourseCreatedSerializer})
     def post(self, request):
         serializer = CourseSerializer(data=request.data)
         if serializer.is_valid():
@@ -51,16 +54,18 @@ class CourseListCreateView(APIView):
 
                 course = self.service.create_course(
                     title=serializer.validated_data['title'],
-                    description=serializer.validated_data['description'],
-                    teacher=teacher
+                    description=serializer.validated_data.get('description'),
+                    teacher=teacher,
+                    location=serializer.validated_data.get('location')
                 )
-                return Response(CourseSerializer(course).data, status=status.HTTP_201_CREATED)
+                return Response(CourseCreatedSerializer(course).data, status=status.HTTP_201_CREATED)
             except ValueError as e:
                 return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
 class CourseDetailView(APIView):
+    permission_classes = [CourseAccess]
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.service = CourseService()
@@ -71,7 +76,9 @@ class CourseDetailView(APIView):
             return Response({"detail": "Курс не знайдено"}, status=status.HTTP_404_NOT_FOUND)
         return Response(CourseSerializer(course).data)
 
+    @extend_schema(request=CourseSerializer, responses={200: CourseSerializer})
     def put(self, request, pk):
+        check_course(request.user, get_object_or_404(Course, pk=pk))
         serializer = CourseSerializer(data=request.data, partial=True)
         if serializer.is_valid():
             updated_course = self.service.update_course(pk, **serializer.validated_data)
@@ -81,12 +88,14 @@ class CourseDetailView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     def delete(self, request, pk):
+        check_course(request.user, get_object_or_404(Course, pk=pk), delete=True)
         success = self.service.delete_course(pk)
         if not success:
             return Response({"detail": "Курс не знайдено"}, status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 class CourseCoverView(APIView):
+    permission_classes = [CourseAccess]
     parser_classes = [MultiPartParser, FormParser]
 
     def __init__(self, **kwargs):
@@ -116,6 +125,7 @@ class CourseCoverView(APIView):
     )
     
     def post(self, request, pk):
+        check_course(request.user, get_object_or_404(Course, pk=pk))
         file_obj = request.FILES.get('cover_image')
         try:
             self.service.upload_course_cover(pk, file_obj)
@@ -125,7 +135,7 @@ class CourseCoverView(APIView):
 
 @extend_schema(request=LessonSerializer, responses=LessonSerializer)
 class LessonCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CourseAccess]
     queryset = Lesson.objects.all()
     serializer_class = LessonSerializer
 
@@ -134,6 +144,7 @@ class LessonCreateView(APIView):
         self.service = CourseService()
 
     def post(self, request, course_id):
+        check_course(request.user, get_object_or_404(Course, pk=course_id))
         serializer = LessonSerializer(data=request.data)
         if serializer.is_valid():
             try:
@@ -151,7 +162,7 @@ class LessonCreateView(APIView):
 
 @extend_schema(request=QuizSerializer, responses=QuizSerializer)
 class QuizCreateView(APIView):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [CourseAccess]
     queryset = Quiz.objects.all()
     serializer_class = QuizSerializer
     def __init__(self, **kwargs):
@@ -159,6 +170,7 @@ class QuizCreateView(APIView):
         self.service = QuizService()
 
     def post(self, request, lesson_id):
+        check_course(request.user, get_object_or_404(Lesson.objects.select_related("course"), pk=lesson_id).course)
         serializer = QuizSerializer(data=request.data)
         if serializer.is_valid():
             try:
@@ -172,20 +184,19 @@ class QuizCreateView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class JobStatusView(APIView):
+    permission_classes = [IsAuthenticated]
+    @extend_schema(responses=JobStatusSerializer)
     def get(self, request, job_id):
         job_status = get_job_status(job_id)
         if not job_status:
             return Response({"detail": "Job not found"}, status=status.HTTP_404_NOT_FOUND)
+        if get_job_owner(job_id) != request.user.pk and not (request.user.is_superuser or request.user.role == "ADMIN"):
+            return Response({"detail": "Forbidden"}, status=403)
         return Response({"job_id": job_id, "status": job_status}, status=status.HTTP_200_OK)
 
 class CourseListView(generics.ListAPIView):
-    queryset = Course.objects.annotate(students_count=Count('enrollments')).order_by('created_at', 'id')
+    queryset = Course.objects.prefetch_related("lessons").order_by("created_at", "id")
     serializer_class = CourseSerializer
-
-class CreateJobView(APIView):
-    def post(self, request):
-        job_id = create_background_job(request.data)
-        return Response({"job_id": job_id, "status": "pending"}, status=status.HTTP_201_CREATED)
 
 class RegisterView(APIView):
     permission_classes = [AllowAny]
@@ -216,6 +227,8 @@ class LogoutView(APIView):
             try:
                 refresh_token = serializer.validated_data['refresh']
                 token = RefreshToken(refresh_token)
+                if str(token["user_id"]) != str(request.user.pk):
+                    return Response({"detail": "Forbidden"}, status=403)
                 token.blacklist()
                 return Response(status=status.HTTP_204_NO_CONTENT)
             except TokenError:

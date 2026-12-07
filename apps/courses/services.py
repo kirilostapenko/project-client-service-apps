@@ -3,9 +3,9 @@ from apps.courses.models import Course, Lesson
 from apps.courses.repositories import CourseRepository, LessonRepository
 from .models import Quiz, Lesson
 from .repositories import QuizRepository
-import os
-import requests
-from django.core.cache import cache
+from django.db import transaction
+from .jobs import create_background_job, submit_job
+from .geocoding import ExternalGeocodingService
 
 class CourseService:
     def __init__(self):
@@ -18,17 +18,28 @@ class CourseService:
     def get_course_details(self, course_id: int) -> Optional[Course]:
         return self.course_repo.get_by_id(course_id)
 
-    def create_course(self, title: str, description: str, teacher) -> Course:
+    def create_course(self, title: str, description: str, teacher, location=None) -> Course:
         if not title:
             raise ValueError("Назва курсу обов'язкова")
         if not teacher:
             raise ValueError("Курс повинен мати викладача")
-        return self.course_repo.create(title=title, description=description, teacher=teacher)
+        coords = ExternalGeocodingService.geocode(location) or {}
+        with transaction.atomic():
+            course = self.course_repo.create(title=title, description=description, teacher=teacher,
+                location=location, latitude=coords.get("lat"), longitude=coords.get("lon"))
+            course.job_id = create_background_job(teacher.pk)
+            job_id = course.job_id
+            course_id, course_title = course.pk, course.title
+            transaction.on_commit(lambda: submit_job(job_id, course_id, course_title))
+        return course
 
     def update_course(self, course_id: int, **data) -> Optional[Course]:
         course = self.course_repo.get_by_id(course_id)
         if not course:
             return None
+        if "location" in data and data["location"] != course.location:
+            coords = ExternalGeocodingService.geocode(data["location"]) or {}
+            data.update(latitude=coords.get("lat"), longitude=coords.get("lon"))
         return self.course_repo.update(course, **data)
 
     def delete_course(self, course_id: int) -> bool:
@@ -118,40 +129,3 @@ class QuizService:
             raise ValueError("Назва тесту обов'язкова")
         return self.quiz_repo.create(lesson=lesson, title=title)
 
-class ExternalGeocodingService:
-    BASE_URL = "https://api.geoapify.com/v1/geocode/search"
-
-    @classmethod
-    def geocode(cls, address: str):
-        if not address:
-            return None
-            
-        cache_key = f"geo_{address.strip().lower()}"
-        cached_result = cache.get(cache_key)
-        if cached_result is not None:
-            return cached_result
-
-        api_key = os.getenv("GEOCODING_API_KEY", "")
-        if not api_key:
-            return None
-
-        try:
-            response = requests.get(
-                cls.BASE_URL,
-                params={"text": address, "apiKey": api_key, "format": "json"},
-                timeout=5
-            )
-            if response.status_code == 200:
-                data = response.json()
-                results = data.get("results", [])
-                if results:
-                    coords = {"lat": results[0]["lat"], "lon": results[0]["lon"]}
-                    cache.set(cache_key, coords, timeout=3600)
-                    return coords
-                else:
-                    cache.set(cache_key, {}, timeout=600)
-                    return None
-            else:
-                return None
-        except (requests.RequestException, Exception):
-            return None

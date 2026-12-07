@@ -23,6 +23,9 @@ class Course(models.Model):
         on_delete=models.CASCADE,
         related_name="courses_taught",
     )
+    location = models.CharField(max_length=255, blank=True, null=True)
+    latitude = models.FloatField(blank=True, null=True)
+    longitude = models.FloatField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     cover_image = models.ImageField(upload_to='courses/covers/', blank=True, null=True)
 
