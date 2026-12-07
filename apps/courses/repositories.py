@@ -5,21 +5,22 @@ from .models import Course, Lesson, Quiz
 class CourseRepository:
     @staticmethod
     def get_all() -> List[Course]:
-        return Course.objects.all()
+        return Course.objects.prefetch_related("lessons").order_by("created_at", "id")
 
     @staticmethod
     def get_by_id(course_id: int) -> Optional[Course]:
         return Course.objects.filter(id=course_id).first()
 
     @staticmethod
-    def create(title: str, description: str, teacher) -> Course:
-        return Course.objects.create(title=title, description=description, teacher=teacher)
+    def create(title: str, description: str, teacher, **data) -> Course:
+        return Course.objects.create(title=title, description=description, teacher=teacher, **data)
 
     @staticmethod
     def update(course: Course, **data) -> Course:
         for key, value in data.items():
             setattr(course, key, value)
-        course.save()
+        if data:
+            course.save(update_fields=list(data))
         return course
 
     @staticmethod

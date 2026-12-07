@@ -1,0 +1,4 @@
+<!doctype html><html lang="uk"><meta charset="utf-8"><title>CORS demo</title><button id="plain">Отримати курси</button><button id="preflight">GET із X-Demo</button><pre id="result"></pre><script>
+async function load(extra) { try { const r = await fetch('https://localhost:8443/api/courses/', {headers: extra ? {'X-Demo':'cors'} : {}}); document.getElementById('result').textContent = await r.text(); } catch(e) { document.getElementById('result').textContent = String(e); } }
+document.getElementById('plain').onclick=()=>load(false); document.getElementById('preflight').onclick=()=>load(true);
+</script></html>

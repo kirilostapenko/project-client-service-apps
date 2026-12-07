@@ -9,7 +9,7 @@ User = get_user_model()
 
 class CourseFileIntegrationTests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username='teacher_test', password='password123')
+        self.user = User.objects.create_user(username='teacher_test', role='TEACHER', password='password123')
         self.course = Course.objects.create(title='Course for Testing', teacher=self.user)
         self.url = reverse('course-cover', kwargs={'pk': self.course.pk})
 
@@ -91,3 +91,72 @@ class JWTAuthTests(APITestCase):
 
         after_logout_refresh = self.client.post(self.refresh_url, {'refresh': new_refresh}, format='json')
         self.assertEqual(after_logout_refresh.status_code, status.HTTP_401_UNAUTHORIZED)
+
+from unittest.mock import patch, Mock
+from django.core.cache import cache
+from django.test import SimpleTestCase
+from .jobs import create_background_job, process_job, get_job_status
+from .geocoding import ExternalGeocodingService
+import requests
+
+
+class Stage4IntegrationTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='stage4_teacher', role='TEACHER')
+        self.client.force_authenticate(user=self.user)
+
+    @patch('apps.courses.services.submit_job')
+    @patch('apps.courses.services.ExternalGeocodingService.geocode', return_value={'lat': 49.07, 'lon': 33.42})
+    def test_create_course(self, geocode, submit):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(reverse('course-list-create'), {'title': 'Python', 'location': 'Кременчук'}, format='json')
+        self.assertEqual(response.status_code, 201)
+        course = Course.objects.get(pk=response.data['id'])
+        self.assertEqual(course.latitude, 49.07)
+        geocode.assert_called_once_with('Кременчук')
+        submit.assert_called_once_with(str(response.data['job_id']), course.pk, course.title)
+        self.assertEqual(self.client.get(reverse('job-status', args=[response.data['job_id']])).data['status'], 'pending')
+
+    @patch('apps.courses.services.ExternalGeocodingService.geocode', return_value=None)
+    def test_update_location(self, geocode):
+        course = Course.objects.create(title='Python', teacher=self.user, location='Old', latitude=1, longitude=2)
+        url = reverse('course-detail', args=[course.pk])
+        self.assertEqual(self.client.put(url, {'title': 'New'}, format='json').status_code, 200)
+        geocode.assert_not_called()
+        self.assertEqual(self.client.put(url, {'location': 'New address'}, format='json').status_code, 200)
+        course.refresh_from_db()
+        self.assertIsNone(course.latitude)
+        self.assertIsNone(course.longitude)
+        geocode.assert_called_once_with('New address')
+
+    @patch('apps.courses.services.ExternalGeocodingService.geocode', return_value=None)
+    def test_create_without_coordinates(self, geocode):
+        response = self.client.post(reverse('course-list-create'), {'title': 'Online', 'location': 'Unknown'}, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.data['latitude'])
+
+
+class Stage4ComponentTests(SimpleTestCase):
+    @patch('apps.courses.jobs.send_course_confirmation')
+    def test_job_success_and_failure(self, send):
+        job = create_background_job()
+        process_job(job, 1, 'Python')
+        self.assertEqual(get_job_status(job), 'done')
+        send.assert_called_once_with(1, 'Python')
+        send.side_effect = RuntimeError('test')
+        process_job(job, 1, 'Python')
+        self.assertEqual(get_job_status(job), 'failed')
+
+    @patch.dict('os.environ', {'GEOCODING_API_KEY': 'test'})
+    @patch('apps.courses.geocoding.requests.get')
+    def test_cache_and_timeout(self, get):
+        cache.clear()
+        get.return_value = Mock()
+        get.return_value.json.return_value = {'results': [{'lat': 49, 'lon': 33}]}
+        self.assertEqual(ExternalGeocodingService.geocode(' Kyiv '), {'lat': 49, 'lon': 33})
+        self.assertEqual(ExternalGeocodingService.geocode('kyiv'), {'lat': 49, 'lon': 33})
+        get.assert_called_once()
+        get.side_effect = requests.Timeout()
+        self.assertIsNone(ExternalGeocodingService.geocode('Other'))
+        self.assertIsNone(ExternalGeocodingService.geocode('Other'))
+        self.assertEqual(get.call_count, 3)

@@ -11,10 +11,12 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
 from pathlib import Path
+from dotenv import load_dotenv
 from datetime import timedelta
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / '.env')
 
 
 # Quick-start development settings - unsuitable for production
@@ -159,3 +161,28 @@ SPECTACULAR_SETTINGS = {
         }
     },
 }
+# Stage 6: transport and browser security. Local HTTP remains available by default.
+import os
+DEBUG = os.getenv('DJANGO_DEBUG', '1') == '1'
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY') or (SECRET_KEY if DEBUG else '')
+if not SECRET_KEY: raise RuntimeError('DJANGO_SECRET_KEY is required')
+ALLOWED_HOSTS = os.getenv('DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+INSTALLED_APPS += ['corsheaders']
+MIDDLEWARE.insert(0, 'corsheaders.middleware.CorsMiddleware')
+MIDDLEWARE.insert(0, 'apps.core.security.TransportMiddleware')
+CORS_ALLOWED_ORIGINS = os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:3000' if DEBUG else '').split(',') if os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:3000' if DEBUG else '') else []
+from corsheaders.defaults import default_headers
+CORS_ALLOW_HEADERS = (*default_headers, 'x-demo')
+SECURE_CONTENT_TYPE_NOSNIFF = True
+X_FRAME_OPTIONS = 'DENY'
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+SECURE_SSL_REDIRECT = not DEBUG
+SECURE_HSTS_SECONDS = 0 if DEBUG else 2592000
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+SIMPLE_JWT.update({'TOKEN_OBTAIN_SERIALIZER': 'apps.courses.tokens.CourseTokenSerializer', 'TOKEN_REFRESH_SERIALIZER': 'apps.courses.tokens.CourseRefreshSerializer'})
+LOGIN_URL = '/accounts/login/'
+LOGIN_REDIRECT_URL = '/api/docs/'
