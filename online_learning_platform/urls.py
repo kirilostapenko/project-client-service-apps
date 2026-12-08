@@ -27,3 +27,9 @@ urlpatterns = [
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
 ]
 urlpatterns += [path('accounts/', include('django.contrib.auth.urls'))]
+
+from apps.courses.google_oauth import google_login, google_callback
+urlpatterns += [
+    path('auth/google/login', google_login, name='google-login'),
+    path('auth/google/callback', google_callback, name='google-callback'),
+]

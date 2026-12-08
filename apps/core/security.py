@@ -12,5 +12,5 @@ class TransportMiddleware:
             response = self.get_response(request)
         response['X-Content-Type-Options'] = 'nosniff'
         response['X-Frame-Options'] = 'DENY'
-        response['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+        response.setdefault('Referrer-Policy', 'strict-origin-when-cross-origin')
         return response

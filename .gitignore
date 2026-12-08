@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 certs/
 *.pem
+mkcert.exe

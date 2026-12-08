@@ -186,3 +186,14 @@ CSRF_COOKIE_SAMESITE = 'Lax'
 SIMPLE_JWT.update({'TOKEN_OBTAIN_SERIALIZER': 'apps.courses.tokens.CourseTokenSerializer', 'TOKEN_REFRESH_SERIALIZER': 'apps.courses.tokens.CourseRefreshSerializer'})
 LOGIN_URL = '/accounts/login/'
 LOGIN_REDIRECT_URL = '/api/docs/'
+
+# Stage 7: Google OAuth (server-side authorization code flow).
+GOOGLE_ENABLED = os.getenv('GOOGLE_ENABLED', '0') == '1'
+GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
+GOOGLE_CLIENT_SECRET = os.getenv('GOOGLE_CLIENT_SECRET', '')
+GOOGLE_REDIRECT_URI = os.getenv('GOOGLE_REDIRECT_URI', 'https://localhost:8443/auth/google/callback')
+if GOOGLE_ENABLED and (not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET or not GOOGLE_REDIRECT_URI.startswith('https://')):
+    raise RuntimeError('Google OAuth requires Client ID, Client Secret and HTTPS callback')
+PASSWORD_HASHERS = ['django.contrib.auth.hashers.PBKDF2PasswordHasher', 'django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher', 'django.contrib.auth.hashers.BCryptSHA256PasswordHasher', 'django.contrib.auth.hashers.ScryptPasswordHasher']
+if GOOGLE_ENABLED:
+    SESSION_COOKIE_SECURE = True

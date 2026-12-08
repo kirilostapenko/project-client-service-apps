@@ -3,6 +3,7 @@ from django.db import models
 from django.contrib.auth import get_user_model
 
 class User(AbstractUser):
+    google_id = models.CharField(max_length=255, null=True, blank=True, unique=True)
     class Role(models.TextChoices):
         ADMIN = "ADMIN", "Admin"
         TEACHER = "TEACHER", "Teacher"
